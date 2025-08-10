@@ -2,52 +2,67 @@
 #include <iostream>
 #include <cassert>
 
-//llm generated test
+void print_order_details(const OrderBook& book, OrderId id) {
+    if (id == INVALID_ORDER_ID || id >= book.order_pool_.size()) {
+        std::cout << "  Invalid Order ID" << std::endl;
+        return;
+    }
+    const auto& order = book.order_pool_[id];
+    std::cout << "  ID: " << order.order_id
+              << ", Qty: " << order.quantity
+              << ", Price: " << order.price
+              << ", Prev: " << order.prev_order_id
+              << ", Next: " << order.next_order_id << std::endl;
+}
+
 int main() {
-    OrderBook book(10); // A small book for testing
+    OrderBook book(100);
 
-    std::cout << "Creating a BUY order at price 100 for quantity 10..." << std::endl;
-    // For now, let's just pretend add_order exists and returns an ID.
-    // We will implement it next.
-    // OrderId id1 = book.add_order(100, 10, Side::Buy);
-    
-    // For now, let's manually get an ID and manipulate the state to test cancel.
-    OrderId id1 = book.get_new_order_id();
-    assert(id1 == 1); // We should get the first available ID.
-    std::cout << "Got new order ID: " << id1 << std::endl;
+    std::cout << "--- Testing Maker Path ---" << std::endl;
+    std::cout << "Adding two BUY orders at price 100..." << std::endl;
 
-    // Manually place it in the book to test cancel
-    OrderNode& node1 = book.order_pool_[id1];
-    node1.order_id = id1;
-    node1.price = 100;
-    node1.quantity = 10;
-    node1.side = Side::Buy;
-    node1.next_order_id = INVALID_ORDER_ID;
-    node1.prev_order_id = INVALID_ORDER_ID;
+    OrderId id1 = book.add_order(100, 10, Side::Buy);
+    OrderId id2 = book.add_order(100, 5, Side::Buy);
 
-    LevelInfo& level100 = book.bids_[100];
-    level100.head_order_id = id1;
-    level100.tail_order_id = id1;
-    level100.total_volume = 10;
+    const auto& level100 = book.bids_[100];
     
-    std::cout << "Book state before cancel:" << std::endl;
-    std::cout << "  Level 100 Volume: " << book.bids_[100].total_volume << std::endl;
-    std::cout << "  Level 100 Head ID: " << book.bids_[100].head_order_id << std::endl;
+    std::cout << "State of price level 100:" << std::endl;
+    std::cout << "  Total Volume: " << level100.total_volume << std::endl;
+    std::cout << "  Head Order ID: " << level100.head_order_id << std::endl;
+    std::cout << "  Tail Order ID: " << level100.tail_order_id << std::endl;
     
-    std::cout << "\nCanceling order " << id1 << "..." << std::endl;
+    assert(level100.total_volume == 15);
+    assert(level100.head_order_id == id1);
+    assert(level100.tail_order_id == id2);
+
+    std::cout << "\nDetails of orders in the queue:" << std::endl;
+    std::cout << "Head order:" << std::endl;
+    print_order_details(book, level100.head_order_id);
+    assert(book.order_pool_[id1].next_order_id == id2);
+    assert(book.order_pool_[id1].prev_order_id == INVALID_ORDER_ID);
+
+    std::cout << "Tail order:" << std::endl;
+    print_order_details(book, level100.tail_order_id);
+    assert(book.order_pool_[id2].next_order_id == INVALID_ORDER_ID);
+    assert(book.order_pool_[id2].prev_order_id == id1);
+
+    std::cout << "\nTest Passed: Orders correctly form a queue." << std::endl;
+
+    std::cout << "\n--- Testing Cancel Path ---" << std::endl;
+    std::cout << "Canceling the head order (ID " << id1 << ")..." << std::endl;
     book.cancel_order(id1);
 
-    std::cout << "\nBook state after cancel:" << std::endl;
-    std::cout << "  Level 100 Volume: " << book.bids_[100].total_volume << std::endl;
-    assert(book.bids_[100].total_volume == 0);
-    std::cout << "  Level 100 Head ID: " << book.bids_[100].head_order_id << std::endl;
-    assert(book.bids_[100].head_order_id == INVALID_ORDER_ID);
-
-    std::cout << "\nAttempting to get a new order ID..." << std::endl;
-    OrderId id2 = book.get_new_order_id();
-    std::cout << "Got new order ID: " << id2 << std::endl;
-    assert(id2 == id1); // Should reuse the memory from the canceled order
-    std::cout << "Success! The freelist correctly recycled the Order ID." << std::endl;
-
+    const auto& level100_after_cancel = book.bids_[100];
+    std::cout << "\nState of price level 100 after cancel:" << std::endl;
+    std::cout << "  Total Volume: " << level100_after_cancel.total_volume << std::endl;
+    std::cout << "  Head Order ID: " << level100_after_cancel.head_order_id << std::endl;
+    std::cout << "  Tail Order ID: " << level100_after_cancel.tail_order_id << std::endl;
+    
+    assert(level100_after_cancel.total_volume == 5);
+    assert(level100_after_cancel.head_order_id == id2);
+    assert(level100_after_cancel.tail_order_id == id2);
+    
+    std::cout << "\nTest Passed: Cancel logic correctly updated the queue." << std::endl;
+    
     return 0;
 }
