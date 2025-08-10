@@ -74,30 +74,117 @@ void OrderBook::cancel_order(OrderId order_id){
     release_order_id(order_id);
 }
 
-OrderId OrderBook::add_order(Price price, Quantity quantity, Side side){
-    //assume order does not cross spread
-    const OrderId new_order_id = get_new_order_id();
-    OrderNode& order = order_pool_[new_order_id];
+OrderId OrderBook::add_order(Price price, Quantity quantity, Side side) {
+    if (side == Side::Buy) {
+        // --- MATCHING LOGIC FOR A BUY ORDER ---
+        // A buy order matches against asks (sell orders).
+        // Asks are sorted by price ascending (lowest price first).
+        for (size_t i = 0; i < asks_.size(); ++i) {
+            LevelInfo& level = asks_[i];
+            const Price level_price = static_cast<Price>(i);
 
-    order.order_id = new_order_id;
-    order.price = price;
-    order.quantity = quantity;
-    order.side = side;
-    order.next_order_id = INVALID_ORDER_ID;
-    order.prev_order_id = INVALID_ORDER_ID;
+            if (quantity == 0) break; // Incoming order is fully filled.
+            if (price < level_price) break; // Price is not good enough to match.
+            if (level.head_order_id == INVALID_ORDER_ID) continue; // No orders at this level.
 
-    LevelInfo& level = (side == Side::Buy) ? bids_[price] : asks_[price];
+            OrderId current_order_id = level.head_order_id;
+            while (current_order_id != INVALID_ORDER_ID && quantity > 0) {
+                OrderNode& resting_order = order_pool_[current_order_id];
+                const OrderId next_order_id = resting_order.next_order_id;
 
-    if (level.head_order_id == INVALID_ORDER_ID){
-        level.head_order_id = new_order_id;
-        level.tail_order_id = new_order_id;
-    } else {
-        const OrderId old_tail_id = level.tail_order_id;
-        order_pool_[old_tail_id].next_order_id = new_order_id;
-        order.prev_order_id = old_tail_id;
-        level.tail_order_id = new_order_id;
+                const Quantity fill_quantity = std::min(quantity, resting_order.quantity);
+
+                //emit "Trade" events here ---
+
+                resting_order.quantity -= fill_quantity;
+                level.total_volume -= fill_quantity;
+                quantity -= fill_quantity;
+
+                if (resting_order.quantity == 0) {
+                    // Resting order is fully filled, remove it from the book.
+                    if (resting_order.prev_order_id != INVALID_ORDER_ID) {
+                        order_pool_[resting_order.prev_order_id].next_order_id = resting_order.next_order_id;
+                    }
+                    if (resting_order.next_order_id != INVALID_ORDER_ID) {
+                        order_pool_[resting_order.next_order_id].prev_order_id = resting_order.prev_order_id;
+                    }
+                    if (level.head_order_id == current_order_id) {
+                        level.head_order_id = resting_order.next_order_id;
+                    }
+                    if (level.tail_order_id == current_order_id) {
+                        level.tail_order_id = resting_order.prev_order_id;
+                    }
+                    release_order_id(current_order_id);
+                }
+                current_order_id = next_order_id;
+            }
+        }
+    } else { // side == Side::Sell
+        for (size_t i = bids_.size(); i-- > 0; ) {
+            LevelInfo& level = bids_[i];
+            const Price level_price = static_cast<Price>(i);
+            
+            if (quantity == 0) break;
+            if (price > level_price) break;
+            if (level.head_order_id == INVALID_ORDER_ID) continue;
+
+            OrderId current_order_id = level.head_order_id;
+            while (current_order_id != INVALID_ORDER_ID && quantity > 0) {
+                OrderNode& resting_order = order_pool_[current_order_id];
+                const OrderId next_order_id = resting_order.next_order_id;
+                const Quantity fill_quantity = std::min(quantity, resting_order.quantity);
+
+                resting_order.quantity -= fill_quantity;
+                level.total_volume -= fill_quantity;
+                quantity -= fill_quantity;
+
+                if (resting_order.quantity == 0) {
+                    if (resting_order.prev_order_id != INVALID_ORDER_ID) {
+                        order_pool_[resting_order.prev_order_id].next_order_id = resting_order.next_order_id;
+                    }
+                    if (resting_order.next_order_id != INVALID_ORDER_ID) {
+                        order_pool_[resting_order.next_order_id].prev_order_id = resting_order.prev_order_id;
+                    }
+                    if (level.head_order_id == current_order_id) {
+                        level.head_order_id = resting_order.next_order_id;
+                    }
+                    if (level.tail_order_id == current_order_id) {
+                        level.tail_order_id = resting_order.prev_order_id;
+                    }
+                    release_order_id(current_order_id);
+                }
+                current_order_id = next_order_id;
+            }
+        }
     }
-    
-    level.total_volume += quantity;
-    return new_order_id;
+
+    // --- POSTING PHASE ---
+    // If any quantity remains, post it to the book as a new "maker" order.
+    if (quantity > 0) {
+        const OrderId new_order_id = get_new_order_id();
+        OrderNode& order = order_pool_[new_order_id];
+
+        order.order_id = new_order_id;
+        order.price = price;
+        order.quantity = quantity;
+        order.side = side;
+        order.next_order_id = INVALID_ORDER_ID;
+        order.prev_order_id = INVALID_ORDER_ID;
+
+        LevelInfo& level = (side == Side::Buy) ? bids_[price] : asks_[price];
+
+        if (level.head_order_id == INVALID_ORDER_ID) {
+            level.head_order_id = new_order_id;
+            level.tail_order_id = new_order_id;
+        } else {
+            const OrderId old_tail_id = level.tail_order_id;
+            order_pool_[old_tail_id].next_order_id = new_order_id;
+            order.prev_order_id = old_tail_id;
+            level.tail_order_id = new_order_id;
+        }
+        level.total_volume += quantity;
+        return new_order_id;
+    }
+
+    return INVALID_ORDER_ID; //Order was fully filled, no new ID created.
 }
