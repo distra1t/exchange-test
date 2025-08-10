@@ -1,5 +1,7 @@
+#include "wire_protocol.h"
 #include "core.h"
 #include <stdexcept>
+#include <algorithm>
 
 OrderBook::OrderBook(size_t max_orders){
     order_pool_size_ = max_orders + 1; //one extra for sentinel
@@ -39,14 +41,15 @@ void OrderBook::release_order_id(OrderId order_id){
     freelist_head_ = order_id;
 }
 
-void OrderBook::cancel_order(OrderId order_id){
+std::vector<EngineEvent> OrderBook::cancel_order(OrderId order_id){
+    std::vector<EngineEvent> events;
     if(order_id == INVALID_ORDER_ID || order_id >= order_pool_size_){
-        return; //invalid id
+        return events; //invalid id
     }
     
     OrderNode& order = order_pool_[order_id];
     if(order.quantity == 0){
-        return;
+        return events;
     }
     
     const OrderId prev_id = order.prev_order_id;
@@ -63,6 +66,18 @@ void OrderBook::cancel_order(OrderId order_id){
     
     LevelInfo& level = (order.side == Side::Buy) ? bids_[order.price] : asks_[order.price];
     level.total_volume -= order.quantity;
+    
+    // CREATE EVENT
+    {
+        EngineEvent obUpdate{};
+        obUpdate.type = EventType::OrderBookUpdate;
+        obUpdate.data.update.price = order.price;
+        obUpdate.data.update.quantity = level.total_volume;
+        obUpdate.data.update.side = order.side;
+        events.push_back(obUpdate);
+    }
+
+
     if(level.head_order_id == order_id){
         level.head_order_id = next_id;
     }
@@ -72,9 +87,14 @@ void OrderBook::cancel_order(OrderId order_id){
     
     order.quantity = 0; //mark inactive
     release_order_id(order_id);
+    
+    return events;
 }
 
-OrderId OrderBook::add_order(Price price, Quantity quantity, Side side) {
+std::vector<EngineEvent> OrderBook::add_order(Price price, Quantity quantity, Side side) {
+    std::vector<EngineEvent> events;
+    const Side opposite_side = (side == Side::Buy) ? Side::Sell : Side::Buy;
+
     if (side == Side::Buy) {
         // --- MATCHING LOGIC FOR A BUY ORDER ---
         // A buy order matches against asks (sell orders).
@@ -95,10 +115,28 @@ OrderId OrderBook::add_order(Price price, Quantity quantity, Side side) {
                 const Quantity fill_quantity = std::min(quantity, resting_order.quantity);
 
                 //emit "Trade" events here ---
+                {
+                    EngineEvent tradeEvent{};
+                    tradeEvent.type = EventType::Trade;
+                    tradeEvent.data.trade.price = resting_order.price;
+                    tradeEvent.data.trade.quantity = fill_quantity;
+                    tradeEvent.data.trade.side = side; // aggressor side
+                    events.push_back(tradeEvent);
+                }
 
                 resting_order.quantity -= fill_quantity;
                 level.total_volume -= fill_quantity;
                 quantity -= fill_quantity;
+
+                //update book liq
+                {
+                    EngineEvent levelUpdate{};
+                    levelUpdate.type = EventType::OrderBookUpdate;
+                    levelUpdate.data.update.price = resting_order.price;
+                    levelUpdate.data.update.quantity = level.total_volume;
+                    levelUpdate.data.update.side = opposite_side;
+                    events.push_back(levelUpdate);
+                }
 
                 if (resting_order.quantity == 0) {
                     // Resting order is fully filled, remove it from the book.
@@ -134,9 +172,27 @@ OrderId OrderBook::add_order(Price price, Quantity quantity, Side side) {
                 const OrderId next_order_id = resting_order.next_order_id;
                 const Quantity fill_quantity = std::min(quantity, resting_order.quantity);
 
+                {
+                    EngineEvent tradeEvent{};
+                    tradeEvent.type = EventType::Trade;
+                    tradeEvent.data.trade.price = resting_order.price;
+                    tradeEvent.data.trade.quantity = fill_quantity;
+                    tradeEvent.data.trade.side = side; // aggressor side
+                    events.push_back(tradeEvent);
+                }
+
                 resting_order.quantity -= fill_quantity;
                 level.total_volume -= fill_quantity;
                 quantity -= fill_quantity;
+
+                {
+                    EngineEvent levelUpdate{};
+                    levelUpdate.type = EventType::OrderBookUpdate;
+                    levelUpdate.data.update.price = resting_order.price;
+                    levelUpdate.data.update.quantity = level.total_volume;
+                    levelUpdate.data.update.side = opposite_side;
+                    events.push_back(levelUpdate);
+                }
 
                 if (resting_order.quantity == 0) {
                     if (resting_order.prev_order_id != INVALID_ORDER_ID) {
@@ -183,8 +239,16 @@ OrderId OrderBook::add_order(Price price, Quantity quantity, Side side) {
             level.tail_order_id = new_order_id;
         }
         level.total_volume += quantity;
-        return new_order_id;
+
+        {
+            EngineEvent postUpdate{};
+            postUpdate.type = EventType::OrderBookUpdate;
+            postUpdate.data.update.price = price;
+            postUpdate.data.update.quantity = level.total_volume;
+            postUpdate.data.update.side = side;
+            events.push_back(postUpdate);
+        }
     }
 
-    return INVALID_ORDER_ID; //Order was fully filled, no new ID created.
+    return events; //Order was fully filled, no new ID created.
 }

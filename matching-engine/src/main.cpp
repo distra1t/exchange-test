@@ -1,74 +1,94 @@
 #include "core.h"
+#include "wire_protocol.h"
+#include "tcp_server.h"
 #include <iostream>
-#include <cassert>
-
-// The print_order_details helper from last step is assumed to be here.
-void print_order_details(const OrderBook& book, OrderId id) {
-    if (id == INVALID_ORDER_ID || id >= book.order_pool_.size()) {
-        std::cout << "    Invalid Order ID" << std::endl; return;
-    }
-    const auto& order = book.order_pool_[id];
-    std::cout << "    ID: " << order.order_id
-              << ", Qty: " << order.quantity << ", Price: " << order.price
-              << ", Prev: " << order.prev_order_id << ", Next: " << order.next_order_id << std::endl;
-}
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 
 int main() {
-    OrderBook book(100);
+    // 1. Create the shared resources
+    OrderBook order_book(1000000); // Our engine
+    TcpServer server;
+    std::mutex order_book_mutex; // Mutex to protect the order book
 
-    std::cout << "--- Setting up the book ---" << std::endl;
-    // Sell orders (Asks)
-    OrderId ask1 = book.add_order(102, 5, Side::Sell);
-    OrderId ask2 = book.add_order(101, 5, Side::Sell);
-    OrderId ask3 = book.add_order(101, 5, Side::Sell); // Second order at 101
+    // Per-client input buffers to handle partial TCP frames
+    std::unordered_map<TcpServer::ClientSocket, std::vector<char>> client_buffers;
+    std::mutex buffers_mutex;
 
-    // Buy orders (Bids)
-    OrderId bid1 = book.add_order(99, 10, Side::Buy);
-    OrderId bid2 = book.add_order(98, 5, Side::Buy);
+    // 2. Define server behavior with C++ lambdas
 
-    std::cout << "Best Ask (Price 101) Total Volume: " << book.asks_[101].total_volume << std::endl;
-    assert(book.asks_[101].total_volume == 10);
-    assert(book.asks_[101].head_order_id == ask2);
-    assert(book.asks_[101].tail_order_id == ask3);
+    // When a message is received...
+    server.on_message = [&](TcpServer::ClientSocket client, const char* data, size_t length) {
+        // Append incoming data to this client's buffer
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex);
+            auto& buf = client_buffers[client];
+            buf.insert(buf.end(), data, data + length);
+        }
 
-    std::cout << "\n--- Submitting a Taker BUY order ---" << std::endl;
-    std::cout << "Submitting a BUY for 12 units @ price 102" << std::endl;
-    OrderId taker_result_id = book.add_order(102, 12, Side::Buy);
-    
-    std::cout << "\n--- Book State After Taker Order ---" << std::endl;
-    
-    // Check level 101
-    std::cout << "Best Ask (Price 101) State:" << std::endl;
-    std::cout << "  Volume: " << book.asks_[101].total_volume << std::endl;
-    assert(book.asks_[101].total_volume == 0);
-    assert(book.asks_[101].head_order_id == INVALID_ORDER_ID);
+        // Process complete commands
+        while (true) {
+            std::vector<char> local_copy;
+            {
+                std::lock_guard<std::mutex> lock(buffers_mutex);
+                auto it = client_buffers.find(client);
+                if (it == client_buffers.end()) {
+                    return; // No buffer for this client (should not happen)
+                }
+                auto& buf = it->second;
+                if (buf.size() < sizeof(Command)) {
+                    break; // Not enough data for a full command yet
+                }
+                // Copy one Command worth of bytes
+                local_copy.assign(buf.begin(), buf.begin() + sizeof(Command));
+                // Erase consumed bytes
+                buf.erase(buf.begin(), buf.begin() + sizeof(Command));
+            }
 
-    // Check level 102
-    std::cout << "Ask Level 102 State:" << std::endl;
-    std::cout << "  Volume: " << book.asks_[102].total_volume << std::endl;
-    assert(book.asks_[102].total_volume == 3); // 5 - 2 = 3
-    const auto& partial_fill_order = book.order_pool_[book.asks_[102].head_order_id];
-    std::cout << "  Partially filled order details:" << std::endl;
-    print_order_details(book, book.asks_[102].head_order_id);
-    assert(partial_fill_order.quantity == 3);
+            const Command* cmd = reinterpret_cast<const Command*>(local_copy.data());
+            std::vector<EngineEvent> events;
 
-    // Check the result of the taker order
-    std::cout << "Taker Order Result ID: " << taker_result_id << std::endl;
-    assert(taker_result_id == INVALID_ORDER_ID); // Order was fully filled
+            // ---- CRITICAL SECTION ----
+            // Lock the book while applying commands
+            {
+                std::lock_guard<std::mutex> lock(order_book_mutex);
 
-    std::cout << "\n--- Submitting another Taker BUY order that posts to book ---" << std::endl;
-    std::cout << "Submitting a BUY for 5 units @ price 102" << std::endl;
-    taker_result_id = book.add_order(102, 5, Side::Buy);
-    assert(book.asks_[102].total_volume == 0); // Filled the rest of level 102
-    assert(taker_result_id != INVALID_ORDER_ID); // Should have posted the remainder
+                switch (cmd->type) {
+                    case CommandType::NewOrder:
+                        events = order_book.add_order(cmd->price, cmd->quantity, cmd->side);
+                        break;
+                    case CommandType::CancelOrder:
+                        events = order_book.cancel_order(cmd->order_id);
+                        break;
+                }
+            }
 
-    std::cout << "New resting BUY order details:" << std::endl;
-    print_order_details(book, taker_result_id);
-    assert(book.order_pool_[taker_result_id].quantity == 2); // 5 - 3 = 2
-    assert(book.order_pool_[taker_result_id].price == 102);
-    assert(book.bids_[102].total_volume == 2);
-    
-    std::cout << "\n\nAll Tests Passed! Core matching logic is complete." << std::endl;
+            // Send all resulting events back to the client
+            for (const auto& event : events) {
+                server.send_to_client(client, reinterpret_cast<const char*>(&event), sizeof(EngineEvent));
+            }
+        }
+    };
+
+    // When a new client connects...
+    server.on_connect = [](TcpServer::ClientSocket client) {
+        // We need to cast the socket descriptor to a printable type
+        std::cout << "Client connected: " << static_cast<uint64_t>(client) << std::endl;
+    };
+
+    // When a client disconnects...
+    server.on_disconnect = [&](TcpServer::ClientSocket client) {
+        std::cout << "Client disconnected: " << static_cast<uint64_t>(client) << std::endl;
+        std::lock_guard<std::mutex> lock(buffers_mutex);
+        client_buffers.erase(client);
+    };
+
+    // 3. Start the server on port 9090 and wait forever
+    server.start(9090);
+
+    // Keep the main thread alive
+    std::this_thread::sleep_for(std::chrono::hours(24));
 
     return 0;
 }

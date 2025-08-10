@@ -9,3 +9,7 @@ add_executable(engine
     src/main.cpp
     src/core.cpp
 )
+
+if (WIN32)
+    target_link_libraries(engine ws2_32)
+endif()
