@@ -1,0 +1,10 @@
+/matching-engine/build
+/matching-engine/compile_commands.json
+
+/api-gateway/api-gateway/target
+*.log
+.DS_Store
+
+.idea/
+*.iml
+.vscode/
