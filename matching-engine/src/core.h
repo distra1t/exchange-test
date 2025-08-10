@@ -4,6 +4,7 @@
 #include <vector>
 
 using OrderId = uint32_t;
+constexpr OrderId INVALID_ORDER_ID = 0; //sentinel
 
 using Price = uint64_t;
 using Quantity = uint64_t;
@@ -36,7 +37,7 @@ public:
 
     OrderId add_order(Price price, Quantity quantity, Side side);
     void cancel_order(OrderId order_id);
-private:
+//private:
     OrderId get_new_order_id();
     void release_order_id(OrderId order_id);
     
