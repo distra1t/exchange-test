@@ -290,7 +290,7 @@ std::vector<EngineEvent> OrderBook::add_order(Price price, Quantity quantity, Si
                     }
 
                     // clear the bit we just processed
-                    word_bits &= (word_bits - 1);
+                    word_bits &= ~(1ULL << bit_offset);
                 }
             }
         }
