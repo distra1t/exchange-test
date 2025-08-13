@@ -4,74 +4,117 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #121212;
-  color: #e0e0e0;
+  background-color: #0f1115;
+  color: #e5e7eb;
   margin: 0;
-  padding: 20px;
 }
 
-h1, h2 {
-  color: #bb86fc;
+/* Page shell & header */
+.page-shell { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
+.app-header {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 20px; background: #0b0d12; border-bottom: 1px solid #1f2533;
 }
+.brand { font-weight: 700; color: #a78bfa; letter-spacing: 0.3px; }
+.ticker { display: flex; gap: 16px; align-items: center; color: #9aa4b2; }
+.ticker .pair { font-weight: 600; color: #e5e7eb; }
+.ticker .stats { display: flex; gap: 14px; }
+.ticker .stat { font-size: 0.95rem; }
+.ticker .value.buy { color: #22c55e; }
+.ticker .value.sell { color: #ef4444; }
 
+/* Layout grid */
 .app-container {
-  display: flex;
-  gap: 40px;
+  padding: 20px; 
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 20px;
+  align-items: stretch;
 }
 
-.order-book-container, .trades-feed-container {
-  width: 300px;
+.grid-span-3 { grid-column: 1 / -1; }
+.full-span { grid-column: 1 / -1; }
+
+.chart-controls { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.chart-controls .tf-btn { padding: 6px 8px; border-radius: 8px; border: 1px solid #2a3244; background: #0f1524; color: #e5e7eb; cursor: pointer; }
+.chart-controls .tf-btn.active { border-color: #67e8f9; background: #112033; }
+.chart-controls .overlays label { margin-right: 10px; color: #9aa4b2; }
+.chart-controls .lookback { display: flex; align-items: center; gap: 8px; color: #9aa4b2; }
+
+.candles-canvas-wrap { width: 100%; height: 420px; }
+.candles-canvas-wrap canvas { width: 100%; height: 100%; display: block; }
+.chart-overlay { width: 100%; height: 40px; display: block; }
+
+/* Panels */
+.panel { background: #121723; border: 1px solid #1f2533; border-radius: 10px; overflow: hidden; }
+.panel-header { padding: 12px 14px; border-bottom: 1px solid #1f2533; }
+.panel-header h2 { margin: 0; font-size: 1.05rem; color: #a78bfa; }
+.panel-body { padding: 12px 14px; }
+.scrollable { max-height: 60vh; overflow: auto; }
+
+/* Tables */
+table { width: 100%; border-collapse: separate; border-spacing: 0; }
+th { position: sticky; top: 0; background: #121723; text-align: left; color: #67e8f9; font-weight: 600; box-shadow: 0 1px 0 #1f2533; }
+th, td { padding: 8px 10px; font-size: 0.95rem; }
+tr:nth-child(odd) td { background: rgba(255,255,255,0.01); }
+tr:hover td { background: rgba(167, 139, 250, 0.06); }
+
+/* Compact variant */
+.compact th, .compact td { padding: 6px 8px; font-size: 0.9rem; }
+
+/* Order book */
+.order-book-container { width: auto; }
+.ob-tables { display: flex; gap: 16px; }
+.bids tr .price { color: #22c55e; }
+.asks tr .price { color: #ef4444; }
+
+/* Quantity visualization */
+.quantity-cell { position: relative; padding: 4px 8px; text-align: right; overflow: hidden; }
+.quantity-bar { position: absolute; top: 0; bottom: 0; opacity: 0.18; z-index: 1; }
+.quantity-text { position: relative; z-index: 2; }
+.bids .quantity-bar { background-color: #22c55e; right: 0; }
+.asks .quantity-bar { background-color: #ef4444; left: 0; }
+
+/* Trade feed */
+.trades-feed-container .trade-buy { color: #22c55e; }
+.trades-feed-container .trade-sell { color: #ef4444; }
+
+/* Trade Panel */
+.trade-panel h2 { margin: 0; }
+.order-type-toggle { display: flex; gap: 8px; margin-bottom: 12px; }
+.type-btn { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #2a3244; background: #0f1524; color: #e5e7eb; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.type-btn.active { border-color: #a78bfa; background: #1a1f2e; }
+
+.side-toggle { display: flex; gap: 8px; margin-bottom: 12px; }
+.side-btn { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #2a3244; background: #0f1524; color: #e5e7eb; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.side-btn.buy.active { background: rgba(34,197,94,0.1); border-color: #22c55e; }
+.side-btn.sell.active { background: rgba(239,68,68,0.1); border-color: #ef4444; }
+
+.form-row { display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 12px; }
+.form-row input { padding: 10px; border-radius: 8px; border: 1px solid #2a3244; background: #0b0f1a; color: #e5e7eb; }
+.quick-fill { display: flex; gap: 6px; }
+.quick-fill button { padding: 6px 8px; border-radius: 8px; border: 1px solid #2a3244; background: #0f1524; color: #e5e7eb; cursor: pointer; }
+.quick-fill button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.submit-btn { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #2a3244; background: #0f1524; color: #e5e7eb; cursor: pointer; font-weight: 700; }
+.submit-btn.buy { border-color: #22c55e; }
+.submit-btn.sell { border-color: #ef4444; }
+.submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.status { margin-top: 10px; font-size: 0.95rem; }
+.status.success { color: #67e8f9; }
+.status.error { color: #f87171; }
+
+.market-hints { margin-top: 10px; display: grid; gap: 4px; font-size: 0.9rem; }
+.hint.buy { color: #22c55e; }
+.hint.sell { color: #ef4444; }
+
+/* Responsive */
+@media (max-width: 1100px) {
+  .app-container { grid-template-columns: 1fr 1fr; }
 }
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th {
-  text-align: left;
-  color: #03dac6;
-}
-
-th, td {
-  padding: 4px 8px;
-}
-
-.bids tr .price { color: #2E7D32; } /* Green */
-.asks tr .price { color: #C62828; } /* Red */
-
-.trades-feed-container .trade-buy { color: #2E7D32; }
-.trades-feed-container .trade-sell { color: #C62828; }
-
-/* --- New styles for quantity visualization --- */
-
-.quantity-cell {
-  position: relative; /* This is the key: it provides a positioning context for its children. */
-  padding: 4px 8px;
-  text-align: right;
-  overflow: hidden; /* Hide any bar that might peek out */
-}
-
-.quantity-bar {
-  position: absolute; /* Positions the bar relative to the .quantity-cell */
-  top: 0;
-  bottom: 0;
-  opacity: 0.2;
-  z-index: 1; /* Puts the bar in a lower layer */
-}
-
-.quantity-text {
-  position: relative;
-  z-index: 2; /* Puts the text in a higher layer, on top of the bar */
-}
-
-/* Specific bar styles for bids and asks */
-.bids .quantity-bar {
-  background-color: #2E7D32; /* Green */
-  right: 0; /* Aligns the bar to the right for bids */
-}
-
-.asks .quantity-bar {
-  background-color: #C62828; /* Red */
-  left: 0; /* Aligns the bar to the left for asks */
+@media (max-width: 720px) {
+  .app-container { grid-template-columns: 1fr; }
+  .scrollable { max-height: 50vh; }
 }

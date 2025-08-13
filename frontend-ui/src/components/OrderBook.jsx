@@ -39,31 +39,35 @@ const OrderBook = ({ bids, asks }) => {
   };
 
   return (
-    <div className="order-book-container">
-      <h2>Order Book</h2>
-      <div style={{ display: 'flex', gap: '20px' }}>
-        <table className="bids">
-          <thead>
-            <tr>
-              <th>Price (USD)</th>
-              <th>Quantity</th>
-            </tr>
-          </thead>
-          <tbody>
-            {renderLevels(bids, true)}
-          </tbody>
-        </table>
-        <table className="asks">
-          <thead>
-            <tr>
-              <th>Price (USD)</th>
-              <th>Quantity</th>
-            </tr>
-          </thead>
-          <tbody>
-            {renderLevels(asks, false)}
-          </tbody>
-        </table>
+    <div className="order-book-container panel">
+      <div className="panel-header">
+        <h2>Order Book</h2>
+      </div>
+      <div className="panel-body scrollable">
+        <div className="ob-tables">
+          <table className="bids">
+            <thead>
+              <tr>
+                <th>Price (USD)</th>
+                <th>Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {renderLevels(bids, true)}
+            </tbody>
+          </table>
+          <table className="asks">
+            <thead>
+              <tr>
+                <th>Price (USD)</th>
+                <th>Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {renderLevels(asks, false)}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
