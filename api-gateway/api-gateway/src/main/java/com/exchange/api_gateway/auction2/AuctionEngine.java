@@ -177,73 +177,78 @@ public class AuctionEngine {
 	}
 
 	private void auctionTick() {
-		// Generate background flow
+		// 1. Generate background flow from simulation models
 		flow.tickTakers();
 		BigDecimal bestBid = bids.isEmpty() ? mid.subtract(tick) : bids.firstKey();
 		BigDecimal bestAsk = asks.isEmpty() ? mid.add(tick) : asks.firstKey();
 		flow.tickMakers(mid, tick);
 		flow.tickCancels(mid, bestBid, bestAsk);
 
+		// 2. Collect all new orders/cancels from queues
 		List<OrderIntent> batch = new ArrayList<>();
 		uiQueue.drainTo(batch, 2000);
 		simQueue.drainTo(batch, 5000);
-		if (batch.isEmpty()) return;
 
-		// Build combined demand/supply
-		NavigableMap<BigDecimal, BigDecimal> demand = new TreeMap<>(Collections.reverseOrder());
-		NavigableMap<BigDecimal, BigDecimal> supply = new TreeMap<>();
-		for (var e : bids.entrySet()) demand.merge(e.getKey(), e.getValue(), BigDecimal::add);
-		for (var e : asks.entrySet()) supply.merge(e.getKey(), e.getValue(), BigDecimal::add);
-
+		// 3. Immediately apply maker orders and cancels to the book
 		BigDecimal takerBuy = BigDecimal.ZERO;
 		BigDecimal takerSell = BigDecimal.ZERO;
 		for (OrderIntent in : batch) {
 			if (in.type() == OrderIntent.Type.MAKER) {
-				if (in.side() == OrderIntent.Side.BUY) demand.merge(in.price(), in.quantity(), BigDecimal::add);
-				else supply.merge(in.price(), in.quantity(), BigDecimal::add);
+				updateLevel(in.side() == OrderIntent.Side.BUY ? bids : asks, in.price(), in.quantity());
+			} else if (in.type() == OrderIntent.Type.CANCEL) {
+				updateLevel(in.side() == OrderIntent.Side.BUY ? bids : asks, in.price(), in.quantity().negate());
 			} else if (in.type() == OrderIntent.Type.TAKER) {
 				if (in.side() == OrderIntent.Side.BUY) takerBuy = takerBuy.add(in.quantity());
 				else takerSell = takerSell.add(in.quantity());
-			} else if (in.type() == OrderIntent.Type.CANCEL) {
-				NavigableMap<BigDecimal, BigDecimal> side = (in.side() == OrderIntent.Side.BUY) ? demand : supply;
-				side.merge(in.price(), in.quantity().negate(), BigDecimal::add);
 			}
 		}
+		pruneEmpty(bids);
+		pruneEmpty(asks);
 
+		// If no new activity, short-circuit
+		if (takerBuy.compareTo(BigDecimal.ZERO) == 0 && takerSell.compareTo(BigDecimal.ZERO) == 0) {
+			boolean bookChanged = false;
+			for (OrderIntent in : batch) {
+				if (in.type() != OrderIntent.Type.TAKER) {
+					bookChanged = true;
+					break;
+				}
+			}
+			if (!bookChanged) return;
+		}
+
+		// 4. Determine clearing price using the now-updated book
 		Set<BigDecimal> candidates = new HashSet<>();
-		// Limit candidate set to near-touch window to prevent unrealistic jumps
-		collectTopLevels(candidates, demand, 50, true);
-		collectTopLevels(candidates, supply, 50, false);
-		// Always include lastTrade to stabilize when only takers cross
-		candidates.add(lastTrade);
+		collectTopLevels(candidates, bids, 50, true);
+		collectTopLevels(candidates, asks, 50, false);
+		candidates.add(lastTrade); // Always include last trade price
 		if (candidates.isEmpty()) {
-			applyResiduals(batch);
-			return;
+			return; // No resting liquidity to trade against
 		}
 
 		BigDecimal bestP = lastTrade;
 		BigDecimal bestVol = BigDecimal.ZERO;
 		for (BigDecimal p : candidates) {
-			BigDecimal buyCum = cumulativeAtOrAbove(demand, p).add(takerBuy);
-			BigDecimal sellCum = cumulativeAtOrBelow(supply, p).add(takerSell);
+			BigDecimal buyCum = cumulativeAtOrAbove(bids, p).add(takerBuy);
+			BigDecimal sellCum = cumulativeAtOrBelow(asks, p).add(takerSell);
 			BigDecimal crossed = buyCum.min(sellCum);
 			if (crossed.compareTo(bestVol) > 0 || (crossed.compareTo(bestVol) == 0 && tieBreak(p, bestP))) {
 				bestVol = crossed; bestP = p;
 			}
 		}
 
+		// 5. If a trade occurs, consume from the book and broadcast
 		if (bestVol.compareTo(BigDecimal.ZERO) > 0) {
 			consumeBidsAtOrAbove(bestP, bestVol);
 			consumeAsksAtOrBelow(bestP, bestVol);
-			applyResiduals(batch);
+			pruneEmpty(bids);
+			pruneEmpty(asks);
+
 			String side = bestP.compareTo(lastTrade) >= 0 ? "BUY" : "SELL";
 			lastTrade = bestP.setScale(2, RoundingMode.HALF_UP);
-			mid = lastTrade; // pull mid toward trade for simplicity; regime affects flow not hard mid here
+			mid = lastTrade; // pull mid toward trade
 			marketDataHandler.broadcast(Map.of("type", "trade", "data", new Trade(side, lastTrade, bestVol, Instant.now())));
-		} else {
-			applyResiduals(batch);
 		}
-
 	}
 
 	private void processAdvancedOrders() {
